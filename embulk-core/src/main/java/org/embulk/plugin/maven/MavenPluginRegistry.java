@@ -22,6 +22,7 @@ import org.embulk.spi.FilterPlugin;
 import org.embulk.spi.FormatterPlugin;
 import org.embulk.spi.GuessPlugin;
 import org.embulk.spi.InputPlugin;
+import org.embulk.spi.NotifierPlugin;
 import org.embulk.spi.OutputPlugin;
 import org.embulk.spi.ParserPlugin;
 import org.slf4j.Logger;
@@ -166,6 +167,7 @@ final class MavenPluginRegistry {
         categories.put(FilterPlugin.class, "filter");
         categories.put(GuessPlugin.class, "guess");
         categories.put(ExecutorPlugin.class, "executor");
+        categories.put(NotifierPlugin.class, "notifier");
         CATEGORIES = Collections.unmodifiableMap(categories);
     }
 

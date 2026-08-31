@@ -24,6 +24,8 @@ import org.embulk.spi.FileInputRunner;
 import org.embulk.spi.FileOutputRunner;
 import org.embulk.spi.FilterPlugin;
 import org.embulk.spi.InputPlugin;
+import org.embulk.spi.NotifierEvent;
+import org.embulk.spi.NotifierPlugin;
 import org.embulk.spi.OutputPlugin;
 import org.embulk.spi.ProcessState;
 import org.embulk.spi.ProcessTask;
@@ -50,6 +52,10 @@ public class BulkLoader {
 
         @Config("out")
         public ConfigSource getOutputConfig();
+
+        @Config("notifiers")
+        @ConfigDefault("[]")
+        public List<ConfigSource> getNotifierConfigs();
 
         public TaskSource getOutputTask();
 
@@ -509,14 +515,36 @@ public class BulkLoader {
                 task.getExecConfig().get(PluginType.class, "type", PluginType.LOCAL));
     }
 
+    private List<NotifierPlugin> newNotifierPlugins(BulkLoaderTask task) {
+        final ArrayList<NotifierPlugin> builder = new ArrayList<>();
+        for (ConfigSource notifierConfig : task.getNotifierConfigs()) {
+            builder.add(ExecInternal.newPlugin(NotifierPlugin.class, notifierConfig.get(PluginType.class, "type")));
+        }
+        return Collections.unmodifiableList(builder);
+    }
+
+    private void notifyAll(List<NotifierPlugin> notifierPlugins, List<ConfigSource> notifierConfigs, NotifierEvent event) {
+        for (int i = 0; i < notifierPlugins.size(); i++) {
+            try {
+                notifierPlugins.get(i).notify(notifierConfigs.get(i), event);
+            } catch (Exception ex) {
+                // A notifier plugin failing to notify must never fail the bulk load job itself.
+                logger.warn("Notifier plugin failed to notify (status=" + event.getStatus() + ")", ex);
+            }
+        }
+    }
+
     private ExecutionResult doRun(ConfigSource config) {
         final BulkLoaderTask task = loadBulkLoaderTask(config);
 
         final ExecutorPlugin exec = newExecutorPlugin(task);
         final ProcessPluginSet plugins = new ProcessPluginSet(task);
+        final List<NotifierPlugin> notifierPlugins = newNotifierPlugins(task);
+        final List<ConfigSource> notifierConfigs = task.getNotifierConfigs();
 
         final LoaderState state = newLoaderState(logger, plugins);
         state.setTransactionStage(TransactionStage.INPUT_BEGIN);
+        notifyAll(notifierPlugins, notifierConfigs, NotifierEvent.started("Embulk job started"));
         try {
             ConfigDiff inputConfigDiff = plugins.getInputPlugin().transaction(task.getInputConfig(), new InputPlugin.Control() {
                 public List<TaskReport> run(final TaskSource inputTask, final Schema inputSchema, final int inputTaskCount) {
@@ -567,16 +595,20 @@ public class BulkLoader {
 
             cleanupCommittedTransaction(config, state);
 
+            notifyAll(notifierPlugins, notifierConfigs, NotifierEvent.success("Embulk job succeeded"));
             return state.buildExecuteResult();
 
         } catch (Throwable ex) {
             if (isSkippedTransaction(ex)) {
                 ConfigDiff configDiff = ((SkipTransactionException) ex).getConfigDiff();
+                notifyAll(notifierPlugins, notifierConfigs, NotifierEvent.success("Embulk job skipped (already committed)"));
                 return state.buildExecuteResultOfSkippedExecution(configDiff);
             } else if (state.isAllTasksCommitted() && state.isAllTransactionsCommitted()) {
                 // ignore the exception
+                notifyAll(notifierPlugins, notifierConfigs, NotifierEvent.success("Embulk job succeeded with a warning: " + ex.getMessage()));
                 return state.buildExecuteResultWithWarningException(ex);
             }
+            notifyAll(notifierPlugins, notifierConfigs, NotifierEvent.failure("Embulk job failed: " + ex.getMessage(), ex));
             throw state.buildPartialExecuteException(ex, ExecInternal.sessionInternal());
         }
     }
