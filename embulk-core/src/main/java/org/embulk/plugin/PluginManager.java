@@ -7,12 +7,14 @@ import java.util.List;
 import java.util.Properties;
 import org.embulk.EmbulkSystemProperties;
 import org.embulk.config.ConfigException;
+import org.embulk.exec.ConsoleNotifierPlugin;
 import org.embulk.exec.GuessExecutor;
 import org.embulk.exec.LocalExecutorPlugin;
 import org.embulk.exec.SamplingParserPlugin;
 import org.embulk.jruby.JRubyPluginSource;
 import org.embulk.plugin.maven.MavenPluginSource;
 import org.embulk.spi.ExecutorPlugin;
+import org.embulk.spi.NotifierPlugin;
 import org.embulk.spi.ParserPlugin;
 
 public class PluginManager {
@@ -65,6 +67,11 @@ public class PluginManager {
         // LocalExecutorPlugin
         if (ExecutorPlugin.class.equals(iface) && "local".equals(type.getName())) {
             return iface.cast(new LocalExecutorPlugin(this.embulkSystemProperties));
+        }
+
+        // ConsoleNotifierPlugin
+        if (NotifierPlugin.class.equals(iface) && "console".equals(type.getName())) {
+            return iface.cast(new ConsoleNotifierPlugin());
         }
 
         // The order is intentional.
